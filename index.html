@@ -808,6 +808,8 @@ canvas{width:100%!important;max-height:240px;}
           <select class="ctrl-select" id="overtimeMonth" onchange="renderOvertime()">
             <option value="0">全年</option>
           </select>
+          <select class="ctrl-select" id="overtimeDept" onchange="renderOvertime()"><option value="">全部部門</option></select>
+          <select class="ctrl-select" id="overtimePerson" onchange="renderOvertime()"><option value="">全部人員</option></select>
           <label style="display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--text2);cursor:pointer;">
             <input type="file" id="overtimeFileInput" accept=".csv" style="display:none;" onchange="importOvertimeCSV(this)">
             <button onclick="document.getElementById('overtimeFileInput').click()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text2);padding:7px 12px;border-radius:8px;font-size:.78rem;cursor:pointer;">📥 匯入加班CSV</button>
@@ -2559,13 +2561,23 @@ function renderOvertime(){
   const month=parseInt(document.getElementById('overtimeMonth')?.value)||0;
   if(!year)return;
   const normDate=s=>(s||'').replace(/\//g,'-');
+  const yearRows=allOvertime.filter(r=>normDate(r.row[10]).startsWith(year)&&r.row[0]!=='作廢');
+  const fillSel=(id,vals,allLabel)=>{ const sel=document.getElementById(id); if(!sel)return ''; const cur=sel.value;
+    sel.innerHTML=`<option value="">${allLabel}</option>`+vals.map(v=>`<option value="${v}">${v}</option>`).join('');
+    sel.value=vals.includes(cur)?cur:''; return sel.value; };
+  const uniqSorted=arr=>[...new Set(arr)].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+  const dept=fillSel('overtimeDept',uniqSorted(yearRows.map(r=>r.row[6]||'未知部門')),'全部部門');
+  const person=fillSel('overtimePerson',uniqSorted(yearRows.filter(r=>!dept||(r.row[6]||'未知部門')===dept).map(r=>r.row[3]||'未知')),'全部人員');
   const filtered=allOvertime.filter(r=>{
     const d=normDate(r.row[10]); // 加班日期（K欄）
     if(!d.startsWith(year))return false;
     if(month>0&&parseInt(d.slice(5,7))!==month)return false;
+    if(dept&&(r.row[6]||'未知部門')!==dept)return false;
+    if(person&&(r.row[3]||'未知')!==person)return false;
     return r.row[0]!=='作廢';
   });
-  const label=month>0?year+'年'+month+'月':year+'年全年';
+  const scope=[dept,person].filter(Boolean).join('・');
+  const label=(month>0?year+'年'+month+'月':year+'年全年')+(scope?'　'+scope:'');
   const lbl=document.getElementById('overtimePeriodLabel');
   if(lbl)lbl.textContent='統計期間：'+label+'　共 '+filtered.length+' 筆';
   const totalHours=filtered.reduce((s,r)=>s+(parseFloat(r.row[16])||0),0);
@@ -2627,10 +2639,10 @@ function renderOvertime(){
         <div class="p-name" style="font-size:.78rem;color:var(--text2);">${type}</div>
         <div class="p-right"><div class="p-amt" style="font-size:.78rem;">${data.hours} H</div><div class="p-delta" style="color:var(--text3)">${data.count}筆</div></div></div>`).join('');
     }).join('')+'</div>';
-  const recent=[...filtered].sort((a,b)=>(b.row[10]||'').localeCompare(a.row[10]||'')).slice(0,50);
+  const recent=[...filtered].sort((a,b)=>(b.row[10]||'').localeCompare(a.row[10]||'')).slice(0,person?undefined:50);
   const STATUS_COLOR={'核准':'var(--green)','送審中':'var(--yellow)','退回':'var(--red)','作廢':'var(--text3)'};
   const odet=document.getElementById('overtimeDetail');
-  if(odet)odet.innerHTML=`<div class="sc-header"><span class="sc-title">加班明細（最近50筆）</span><span class="sc-total">${filtered.length} 筆</span></div>
+  if(odet)odet.innerHTML=`<div class="sc-header"><span class="sc-title">加班明細（${person?'全部':'最近50筆'}）</span><span class="sc-total">${filtered.length} 筆</span></div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.78rem;">
     <thead><tr style="background:var(--surface2);">${['單況','員工','部門','加班日期','開始','結束','申請時數','類型','補償','剩餘補休','說明'].map(h=>`<th style="padding:8px 12px;text-align:left;color:var(--text3);font-size:.68rem;white-space:nowrap;">${h}</th>`).join('')}</tr></thead>
     <tbody>${recent.map(r=>`<tr style="border-bottom:1px solid var(--border2);">
