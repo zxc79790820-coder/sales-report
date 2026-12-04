@@ -780,6 +780,8 @@ canvas{width:100%!important;max-height:240px;}
           <select class="ctrl-select" id="leaveMonth" onchange="renderLeave()">
             <option value="0">全年</option>
           </select>
+          <select class="ctrl-select" id="leaveDept" onchange="renderLeave()"><option value="">全部部門</option></select>
+          <select class="ctrl-select" id="leavePerson" onchange="renderLeave()"><option value="">全部人員</option></select>
           <label style="display:flex;align-items:center;gap:6px;font-size:.82rem;color:var(--text2);cursor:pointer;">
             <input type="file" id="leaveFileInput" accept=".csv" style="display:none;" onchange="importLeaveCSV(this)">
             <button onclick="document.getElementById('leaveFileInput').click()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text2);padding:7px 12px;border-radius:8px;font-size:.78rem;cursor:pointer;">📥 匯入請假CSV</button>
@@ -2454,13 +2456,28 @@ function renderLeave(){
   const year=document.getElementById('leaveYear')?.value;
   const month=parseInt(document.getElementById('leaveMonth')?.value)||0;
   if(!year)return;
+  // 部門／個人篩選：選項依所選年份產生；換部門時人員清單連動，原選的人不在新部門就回到「全部人員」
+  const yearRows=allLeave.filter(r=>(r.row[9]||'').replace(/\//g,'-').startsWith(year)&&r.row[0]!=='作廢');
+  const fillSel=(id,vals,allLabel)=>{
+    const sel=document.getElementById(id); if(!sel)return '';
+    const cur=sel.value;
+    sel.innerHTML=`<option value="">${allLabel}</option>`+vals.map(v=>`<option value="${v}">${v}</option>`).join('');
+    sel.value=vals.includes(cur)?cur:'';
+    return sel.value;
+  };
+  const uniqSorted=arr=>[...new Set(arr)].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+  const dept=fillSel('leaveDept',uniqSorted(yearRows.map(r=>r.row[4]||'未知部門')),'全部部門');
+  const person=fillSel('leavePerson',uniqSorted(yearRows.filter(r=>!dept||(r.row[4]||'未知部門')===dept).map(r=>r.row[2]||'未知')),'全部人員');
   const filtered=allLeave.filter(r=>{
     const d=(r.row[9]||'').replace(/\//g,'-'); // 起始日期
     if(!d.startsWith(year))return false;
     if(month>0&&parseInt(d.slice(5,7))!==month)return false;
+    if(dept&&(r.row[4]||'未知部門')!==dept)return false;
+    if(person&&(r.row[2]||'未知')!==person)return false;
     return r.row[0]!=='作廢';
   });
-  const label=month>0?year+'年'+month+'月':year+'年全年';
+  const scope=[dept,person].filter(Boolean).join('・');
+  const label=(month>0?year+'年'+month+'月':year+'年全年')+(scope?'　'+scope:'');
   const lbl=document.getElementById('leavePeriodLabel');
   if(lbl)lbl.textContent='統計期間：'+label+'　共 '+filtered.length+' 筆';
   const totalHours=filtered.reduce((s,r)=>s+(parseFloat(r.row[13])||0),0);
@@ -2520,9 +2537,9 @@ function renderLeave(){
         <div class="p-right"><div class="p-amt" style="font-size:.78rem;">${data.hours} H</div><div class="p-delta" style="color:var(--text3)">${data.count}筆</div></div></div>`).join('');
     }).join('')+'</div>';
   const STATUS_COLOR={'核准':'var(--green)','送審中':'var(--yellow)','退回':'var(--red)','作廢':'var(--text3)'};
-  const recent=[...filtered].sort((a,b)=>(b.row[9]||'').localeCompare(a.row[9]||'')).slice(0,50);
+  const recent=[...filtered].sort((a,b)=>(b.row[9]||'').localeCompare(a.row[9]||'')).slice(0,person?undefined:50);
   const det=document.getElementById('leaveDetail');
-  if(det)det.innerHTML=`<div class="sc-header"><span class="sc-title">請假明細（最近50筆）</span><span class="sc-total">${filtered.length} 筆</span></div>
+  if(det)det.innerHTML=`<div class="sc-header"><span class="sc-title">請假明細（${person?'全部':'最近50筆'}）</span><span class="sc-total">${filtered.length} 筆</span></div>
     <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.78rem;">
     <thead><tr style="background:var(--surface2);">${['單況','員工','部門','假別','起始日期','結束日期','時數','說明'].map(h=>`<th style="padding:8px 12px;text-align:left;color:var(--text3);font-size:.68rem;white-space:nowrap;">${h}</th>`).join('')}</tr></thead>
     <tbody>${recent.map(r=>`<tr style="border-bottom:1px solid var(--border2);">
