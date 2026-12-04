@@ -1805,6 +1805,7 @@ function populateTrendSel(){
   const curYear = String(new Date().getFullYear());
   if(yCur && [...ySel.options].find(o=>o.value===yCur)) ySel.value=yCur;
   else ySel.value = curYear;
+  if(!ySel.value&&ySel.options.length)ySel.value=ySel.options[0].value; // 今年尚無資料→改選最近有資料的年份
 }
 
 function renderTrend(){
@@ -1968,12 +1969,25 @@ const TW_HOLIDAYS = new Set([
   '2026-09-25','2026-09-26','2026-09-27','2026-09-28',
   '2026-10-09','2026-10-10','2026-10-25','2026-10-26',
   '2026-12-25',
+  // 2027（人事行政總處 116 年行事曆，115.05.21 公告；全年無補班）
+  '2027-01-01','2027-01-02','2027-01-03',
+  '2027-02-04','2027-02-05','2027-02-06','2027-02-07','2027-02-08','2027-02-09','2027-02-10',
+  '2027-02-27','2027-02-28','2027-03-01',
+  '2027-04-03','2027-04-04','2027-04-05','2027-04-06',
+  '2027-04-30','2027-05-01','2027-05-02',
+  '2027-06-09',
+  '2027-09-15','2027-09-28',
+  '2027-10-09','2027-10-10','2027-10-11',
+  '2027-10-23','2027-10-24','2027-10-25',
+  '2027-12-24','2027-12-25','2027-12-26',
+  '2027-12-31',
 ]);
 
 // 補班日（週六但須上班）
 const TW_EXTRA_WORKDAYS = new Set([
   '2025-02-08','2025-04-02',
   // 2026 全年無補班日
+  // 2027 全年無補班日
 ]);
 
 // PVC品名清單
@@ -2007,7 +2021,7 @@ function isWorkday(dateStr){
 }
 
 function initPVCSelects(){
-  const years = new Set(['2025','2026']);
+  const years = new Set(['2025','2026', String(new Date().getFullYear())]); // 含今年：跨年後尚無訂單也能看當月目標
   allOrders.forEach(o=>{ if(o.date) years.add(o.date.slice(0,4)); });
   const ySel = document.getElementById('pvcYear');
   const mSel = document.getElementById('pvcMonth');
@@ -2436,6 +2450,7 @@ function initLeaveSelects(){
   [...years].sort((a,b)=>b-a).forEach(y=>{const o=document.createElement('option');o.value=y;o.textContent=y+'年';sel.appendChild(o);});
   if(cur&&[...sel.options].find(o=>o.value===cur))sel.value=cur;
   else sel.value=String(new Date().getFullYear());
+  if(!sel.value&&sel.options.length)sel.value=sel.options[0].value; // 今年尚無資料（如1月初）→改選最近有資料的年份
   const mSel=document.getElementById('leaveMonth');
   if(mSel&&mSel.children.length<=1){for(let m=1;m<=12;m++){const o=document.createElement('option');o.value=m;o.textContent=m+'月';mSel.appendChild(o);}}
 }
@@ -2449,6 +2464,7 @@ function initOvertimeSelects(){
   [...years].sort((a,b)=>b-a).forEach(y=>{const o=document.createElement('option');o.value=y;o.textContent=y+'年';sel.appendChild(o);});
   if(cur&&[...sel.options].find(o=>o.value===cur))sel.value=cur;
   else sel.value=String(new Date().getFullYear());
+  if(!sel.value&&sel.options.length)sel.value=sel.options[0].value; // 今年尚無資料（如1月初）→改選最近有資料的年份
   const mSel=document.getElementById('overtimeMonth');
   if(mSel&&mSel.children.length<=1){for(let m=1;m<=12;m++){const o=document.createElement('option');o.value=m;o.textContent=m+'月';mSel.appendChild(o);}}
 }
