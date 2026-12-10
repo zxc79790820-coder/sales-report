@@ -2575,9 +2575,9 @@ function renderLeave(){
 // ── 加班監控：工時法規警示 ──
 // 規則1：單週（週一～週日）正常工時＋加班 不超過 60H，55H 起警示；正常工時＝工作日×8H－請假時數
 // 規則2：單月加班 不超過 46H，42H 起警示
-// 規則3：七休一，連續出勤 7 天以上＝違反，連續 6 天＝警示；出勤日＝工作日且未請滿 8H，或當天有加班
+// 規則3：七休一，連續出勤 7 天以上＝違反（6 天不提示）；出勤日＝工作日且未請滿 8H，或當天有加班
 // 單況排除 作廢／退回／取消（送審中視同會發生，計入）
-const OTM_RULES={weekMax:60,weekWarn:55,monthMax:46,monthWarn:42,streakMax:7,streakWarn:6};
+const OTM_RULES={weekMax:60,weekWarn:55,monthMax:46,monthWarn:42,streakMax:7,streakWarn:7}; // 七休一：連續 6 天不提示，≥7 天才列出（2026/12/10 使用者指定）
 function renderOvertimeMonitor(year,month,dept,person){
   const el=document.getElementById('overtimeMonitor'); if(!el) return;
   const EX=new Set(['作廢','退回','取消']);
@@ -2640,7 +2640,7 @@ function renderOvertimeMonitor(year,month,dept,person){
   });
   items.forEach(i=>i.dept=deptOf[i.name]||'');
   const RULE_NAME={1:'單週工時',2:'單月加班',3:'七休一'};
-  const RULE_DESC={1:`正常＋加班 ≤ ${R.weekMax}H（${R.weekWarn}H 警示）`,2:`≤ ${R.monthMax}H（${R.monthWarn}H 警示）`,3:'連續出勤 ≤ 6 天（6 天警示）'};
+  const RULE_DESC={1:`正常＋加班 ≤ ${R.weekMax}H（${R.weekWarn}H 警示）`,2:`≤ ${R.monthMax}H（${R.monthWarn}H 警示）`,3:`連續出勤 ≥ ${R.streakMax} 天才列出`};
   const cnt=(rule,level)=>{const over=new Set(items.filter(i=>i.rule===rule&&i.level===2).map(i=>i.name));
     if(level===2)return over.size; return new Set(items.filter(i=>i.rule===rule&&i.level===1&&!over.has(i.name)).map(i=>i.name)).size;};
   const card=rule=>{const o=cnt(rule,2),w=cnt(rule,1);const c=o?'var(--red)':w?'var(--yellow)':'var(--green)';
