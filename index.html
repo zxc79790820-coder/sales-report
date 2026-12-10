@@ -2578,7 +2578,20 @@ function renderLeave(){
 // 規則3：七休一，連續出勤 7 天以上＝違反（6 天不提示）；出勤日＝工作日且未請滿 8H，或當天有加班
 // 單況排除 作廢／退回／取消（送審中視同會發生，計入）
 const OTM_RULES={weekMax:60,weekWarn:55,monthMax:46,monthWarn:42,streakMax:7,streakWarn:7}; // 七休一：連續 6 天不提示，≥7 天才列出（2026/12/10 使用者指定）
+// 排除名單：私有資料庫 otm_exclude.json（含姓名，不得寫進公開外殼）；格式 {items:[{name,rule,from,to}]}，期間重疊即排除
+let OTM_EXCLUDE=[],_otmExLoaded=false,_otmExTried=null;
+function loadOtmExclude(){
+  if(_otmExLoaded)return;
+  const {user,repo,token}=getGHConfig();
+  const h=typeof ghHeaders==='function'?ghHeaders():(token?{'Authorization':'Bearer '+token,'Accept':'application/vnd.github.raw'}:{'Accept':'application/vnd.github.raw'});
+  const k=h.Authorization||''; if(_otmExTried===k)return; _otmExTried=k;
+  fetch(`https://api.github.com/repos/${user}/${repo}/contents/otm_exclude.json?ref=main&t=${Date.now()}`,{headers:h})
+    .then(r=>{if(!r.ok)throw new Error(r.status);return r.json();})
+    .then(j=>{OTM_EXCLUDE=Array.isArray(j.items)?j.items:[];_otmExLoaded=true;try{renderOvertime();}catch(e){}})
+    .catch(()=>{});
+}
 function renderOvertimeMonitor(year,month,dept,person){
+  try{loadOtmExclude();}catch(e){} // 讀名單失敗不影響監控本身
   const el=document.getElementById('overtimeMonitor'); if(!el) return;
   const EX=new Set(['作廢','退回','取消']);
   const nd=s=>(s||'').replace(/\//g,'-').slice(0,10);
@@ -2619,25 +2632,26 @@ function renderOvertimeMonitor(year,month,dept,person){
     for(;wk<=to;wk=addDays(wk,7)){
       let tot=0,otw=0; for(let i=0;i<7;i++){const d=addDays(wk,i);tot+=normalH(n,d)+otH(n,d);otw+=otH(n,d);}
       if(!otw)continue;
-      if(tot>R.weekMax)items.push({rule:1,level:2,name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`上限 ${R.weekMax} H`});
-      else if(tot>=R.weekWarn)items.push({rule:1,level:1,name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`警示 ${R.weekWarn} H`});
+      if(tot>R.weekMax)items.push({rule:1,level:2,s:wk,e:addDays(wk,6),name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`上限 ${R.weekMax} H`});
+      else if(tot>=R.weekWarn)items.push({rule:1,level:1,s:wk,e:addDays(wk,6),name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`警示 ${R.weekWarn} H`});
     }
     // 規則2：期間內每個月
     const mons={}; Object.entries(ot[n]).forEach(([d,h])=>{if(d>=from&&d<=to)mons[d.slice(0,7)]=(mons[d.slice(0,7)]||0)+h;});
     Object.entries(mons).forEach(([ym,h])=>{
-      if(h>R.monthMax)items.push({rule:2,level:2,name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`上限 ${R.monthMax} H`});
-      else if(h>=R.monthWarn)items.push({rule:2,level:1,name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`警示 ${R.monthWarn} H`});
+      if(h>R.monthMax)items.push({rule:2,level:2,s:ym+'-01',e:ym+'-31',name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`上限 ${R.monthMax} H`});
+      else if(h>=R.monthWarn)items.push({rule:2,level:1,s:ym+'-01',e:ym+'-31',name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`警示 ${R.monthWarn} H`});
     });
-    // 規則3：連續出勤天數（往前多看 6 天，跨期間的連續也抓得到）
-    let run=0,start=null; const end=addDays(to,1);
-    for(let d=addDays(from,-(R.streakMax-1));d<=end;d=addDays(d,1)){
+    // 規則3：連續出勤天數（前後各多看 62 天、最多到明天，跨月的連續段顯示完整起訖，不被月份切斷）
+    let run=0,start=null; const tmr=addDays(new Date().toISOString().slice(0,10),1); let end=addDays(to,62); if(end>tmr)end=tmr<addDays(to,1)?addDays(to,1):tmr;
+    for(let d=addDays(from,-62);d<=end;d=addDays(d,1)){
       if(d<end&&worked(n,d)){if(!run)start=d;run++;continue;}
       if(run>=R.streakWarn){const last=addDays(start,run-1);
-        if(last>=from){const lvl=run>=R.streakMax?2:1;
-          items.push({rule:3,level:lvl,name:n,period:`${start.slice(5)}～${last.slice(5)}`,value:run,shown:`連續 ${run} 天`,limit:lvl===2?'違反七休一':'再上 1 天即違反'});}}
+        if(last>=from&&start<=to){const lvl=run>=R.streakMax?2:1;
+          items.push({rule:3,level:lvl,s:start,e:last,name:n,period:`${start.slice(5)}～${last.slice(5)}`,value:run,shown:`連續 ${run} 天`,limit:lvl===2?'違反七休一':'再上 1 天即違反'});}}
       run=0;
     }
   });
+  for(let k=items.length-1;k>=0;k--){const i=items[k];if(OTM_EXCLUDE.some(x=>x.name===i.name&&+x.rule===i.rule&&i.s<=x.to&&i.e>=x.from))items.splice(k,1);}
   items.forEach(i=>i.dept=deptOf[i.name]||'');
   const RULE_NAME={1:'單週工時',2:'單月加班',3:'七休一'};
   const RULE_DESC={1:`正常＋加班 ≤ ${R.weekMax}H（${R.weekWarn}H 警示）`,2:`≤ ${R.monthMax}H（${R.monthWarn}H 警示）`,3:`連續出勤 ≥ ${R.streakMax} 天才列出`};
