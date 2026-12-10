@@ -817,6 +817,7 @@ canvas{width:100%!important;max-height:240px;}
         </div>
       </div>
       <div class="pvc-summary" id="overtimeKPI"></div>
+      <div class="section-card" id="overtimeMonitor" style="margin-bottom:14px;"></div>
       <div class="two-col" style="margin-bottom:18px;">
         <div class="section-card" id="overtimeByPerson"></div>
         <div class="section-card" id="overtimeByType"></div>
@@ -2571,6 +2572,99 @@ function renderLeave(){
     </tr>`).join('')}</tbody></table></div>`;
 }
 
+// ── 加班監控：工時法規警示 ──
+// 規則1：單週（週一～週日）正常工時＋加班 不超過 60H，55H 起警示；正常工時＝工作日×8H－請假時數
+// 規則2：單月加班 不超過 46H，42H 起警示
+// 規則3：七休一，連續出勤 7 天以上＝違反，連續 6 天＝警示；出勤日＝工作日且未請滿 8H，或當天有加班
+// 單況排除 作廢／退回／取消（送審中視同會發生，計入）
+const OTM_RULES={weekMax:60,weekWarn:55,monthMax:46,monthWarn:42,streakMax:7,streakWarn:6};
+function renderOvertimeMonitor(year,month,dept,person){
+  const el=document.getElementById('overtimeMonitor'); if(!el) return;
+  const EX=new Set(['作廢','退回','取消']);
+  const nd=s=>(s||'').replace(/\//g,'-').slice(0,10);
+  const pad=n=>String(n).padStart(2,'0');
+  const addDays=(ds,n)=>{const d=new Date(ds+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+  const from=month>0?`${year}-${pad(month)}-01`:`${year}-01-01`;
+  const to=month>0?new Date(Date.UTC(+year,month,0)).toISOString().slice(0,10):`${year}-12-31`;
+  const R=OTM_RULES;
+  // 每人每日加班時數
+  const ot={},deptOf={};
+  allOvertime.forEach(r=>{
+    if(EX.has(r.row[0]))return;
+    const dp=r.row[6]||'未知部門',nm=(r.row[3]||'未知').trim();
+    if(dept&&dp!==dept)return; if(person&&nm!==person)return;
+    const d=nd(r.row[10]); if(!d)return;
+    const h=parseFloat(r.row[16])||0; if(!h)return;
+    deptOf[nm]=dp; (ot[nm]=ot[nm]||{})[d]=(ot[nm][d]||0)+h;
+  });
+  // 每人每日請假時數（跨日假單只分攤到工作日）
+  const lv={};
+  (typeof allLeave!=='undefined'?allLeave:[]).forEach(r=>{
+    if(EX.has(r.row[0]))return;
+    const nm=(r.row[2]||'').trim(); if(!ot[nm])return;
+    const sd=nd(r.row[9]),ed=nd(r.row[11])||sd,tot=parseFloat(r.row[13])||0; if(!sd||!tot)return;
+    let days=[],cur=sd; for(let i=0;i<62&&cur<=ed;i++){days.push(cur);cur=addDays(cur,1);}
+    if(!days.length)days=[sd];
+    let wd=days.filter(d=>isWorkday(d)); if(!wd.length)wd=days;
+    wd.forEach(d=>{(lv[nm]=lv[nm]||{})[d]=((lv[nm]||{})[d]||0)+tot/wd.length;});
+  });
+  const otH=(n,d)=>(ot[n]&&ot[n][d])||0, lvH=(n,d)=>(lv[n]&&lv[n][d])||0;
+  const normalH=(n,d)=>isWorkday(d)?Math.max(0,8-lvH(n,d)):0;
+  const worked=(n,d)=>otH(n,d)>0||(isWorkday(d)&&lvH(n,d)<8);
+  const items=[]; // {rule,level,name,dept,period,value,limit}
+  const fmtH=v=>(Math.round(v*10)/10).toLocaleString('zh-TW')+' H';
+  Object.keys(ot).forEach(n=>{
+    // 規則1：與期間重疊的每一週（週一起算，整週計算）
+    let wk=from; const dow=new Date(wk+'T00:00:00Z').getUTCDay(); wk=addDays(wk,-((dow+6)%7));
+    for(;wk<=to;wk=addDays(wk,7)){
+      let tot=0,otw=0; for(let i=0;i<7;i++){const d=addDays(wk,i);tot+=normalH(n,d)+otH(n,d);otw+=otH(n,d);}
+      if(!otw)continue;
+      if(tot>R.weekMax)items.push({rule:1,level:2,name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`上限 ${R.weekMax} H`});
+      else if(tot>=R.weekWarn)items.push({rule:1,level:1,name:n,period:`${wk.slice(5)}～${addDays(wk,6).slice(5)}`,value:tot,shown:`${fmtH(tot)}（加班 ${fmtH(otw)}）`,limit:`警示 ${R.weekWarn} H`});
+    }
+    // 規則2：期間內每個月
+    const mons={}; Object.entries(ot[n]).forEach(([d,h])=>{if(d>=from&&d<=to)mons[d.slice(0,7)]=(mons[d.slice(0,7)]||0)+h;});
+    Object.entries(mons).forEach(([ym,h])=>{
+      if(h>R.monthMax)items.push({rule:2,level:2,name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`上限 ${R.monthMax} H`});
+      else if(h>=R.monthWarn)items.push({rule:2,level:1,name:n,period:`${+ym.slice(5)}月`,value:h,shown:fmtH(h),limit:`警示 ${R.monthWarn} H`});
+    });
+    // 規則3：連續出勤天數（往前多看 6 天，跨期間的連續也抓得到）
+    let run=0,start=null; const end=addDays(to,1);
+    for(let d=addDays(from,-(R.streakMax-1));d<=end;d=addDays(d,1)){
+      if(d<end&&worked(n,d)){if(!run)start=d;run++;continue;}
+      if(run>=R.streakWarn){const last=addDays(start,run-1);
+        if(last>=from){const lvl=run>=R.streakMax?2:1;
+          items.push({rule:3,level:lvl,name:n,period:`${start.slice(5)}～${last.slice(5)}`,value:run,shown:`連續 ${run} 天`,limit:lvl===2?'違反七休一':'再上 1 天即違反'});}}
+      run=0;
+    }
+  });
+  items.forEach(i=>i.dept=deptOf[i.name]||'');
+  const RULE_NAME={1:'單週工時',2:'單月加班',3:'七休一'};
+  const RULE_DESC={1:`正常＋加班 ≤ ${R.weekMax}H（${R.weekWarn}H 警示）`,2:`≤ ${R.monthMax}H（${R.monthWarn}H 警示）`,3:'連續出勤 ≤ 6 天（6 天警示）'};
+  const cnt=(rule,level)=>{const over=new Set(items.filter(i=>i.rule===rule&&i.level===2).map(i=>i.name));
+    if(level===2)return over.size; return new Set(items.filter(i=>i.rule===rule&&i.level===1&&!over.has(i.name)).map(i=>i.name)).size;};
+  const card=rule=>{const o=cnt(rule,2),w=cnt(rule,1);const c=o?'var(--red)':w?'var(--yellow)':'var(--green)';
+    return `<div class="kpi-card" style="border-left:3px solid ${c}"><div class="k-label">規則${rule}・${RULE_NAME[rule]}</div>
+    <div class="k-val" style="font-size:1.05rem;"><span style="color:var(--red)">超標 ${o} 人</span>　<span style="color:var(--yellow)">警示 ${w} 人</span></div>
+    <div class="k-sub">${RULE_DESC[rule]}</div></div>`;};
+  const sorted=items.sort((a,b)=>b.level-a.level||a.rule-b.rule||b.value-a.value);
+  const anyOver=sorted.some(i=>i.level===2);
+  const head=`<div class="sc-header"><span class="sc-title">${anyOver?'🚨':sorted.length?'⚠️':'✅'} 加班工時監控</span><span class="sc-total">${sorted.length?('超標 '+sorted.filter(i=>i.level===2).length+' 項・警示 '+sorted.filter(i=>i.level===1).length+' 項'):'本期間無警示'}</span></div>`;
+  const cards=`<div class="pvc-summary" style="padding:10px 14px;">${[1,2,3].map(card).join('')}</div>`;
+  const table=sorted.length?`<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.78rem;">
+    <thead><tr style="background:var(--surface2);">${['狀態','規則','員工','部門','期間','實際','標準'].map(h=>`<th style="padding:8px 12px;text-align:left;color:var(--text3);font-size:.68rem;">${h}</th>`).join('')}</tr></thead>
+    <tbody>${sorted.map(i=>`<tr style="border-bottom:1px solid var(--border2);">
+      <td style="padding:8px 12px;font-weight:700;color:${i.level===2?'var(--red)':'var(--yellow)'}">${i.level===2?'超標':'警示'}</td>
+      <td style="padding:8px 12px;">${RULE_NAME[i.rule]}</td><td style="padding:8px 12px;">${i.name}</td>
+      <td style="padding:8px 12px;color:var(--text2);">${i.dept}</td>
+      <td style="padding:8px 12px;font-family:'DM Mono',monospace;color:var(--text2);">${i.period}</td>
+      <td style="padding:8px 12px;font-family:'DM Mono',monospace;color:${i.level===2?'var(--red)':'var(--yellow)'}">${i.shown}</td>
+      <td style="padding:8px 12px;color:var(--text3);">${i.limit}</td></tr>`).join('')}</tbody></table></div>`
+    :'<div style="padding:14px;text-align:center;color:var(--text3);font-size:.82rem;">本期間所有人員皆在標準內</div>';
+  const note='<div style="padding:8px 14px;font-size:.7rem;color:var(--text3);">正常工時以工作日 8H 計並扣除請假；單況排除作廢／退回／取消。人數以人計，同一人超標與警示並存時只算超標。</div>';
+  el.innerHTML=head+cards+table+note;
+}
+
 // ── Render Overtime ──
 function renderOvertime(){
   const year=document.getElementById('overtimeYear')?.value;
@@ -2607,6 +2701,7 @@ function renderOvertime(){
     <div class="kpi-card"><div class="k-label">可補休時數</div><div class="k-val" style="color:var(--green)">${compHours.toFixed(1)} H</div><div class="k-sub">已使用 ${usedHours.toFixed(1)} H</div></div>
     <div class="kpi-card"><div class="k-label">剩餘補休</div><div class="k-val" style="color:var(--yellow)">${remainHours.toFixed(1)} H</div><div class="k-sub">約 ${(remainHours/8).toFixed(1)} 天</div></div>
     <div class="kpi-card"><div class="k-label">加班筆數</div><div class="k-val" style="color:var(--purple)">${filtered.length}</div><div class="k-sub">筆記錄</div></div>`;
+  try{ renderOvertimeMonitor(year,month,dept,person); }catch(e){ console.error('加班監控',e); const m=document.getElementById('overtimeMonitor'); if(m) m.innerHTML='<div style="padding:14px;color:var(--red)">加班監控計算失敗：'+e.message+'</div>'; }
   const DEPT_COLORS=['#3d7eff','#9b6dff','#00c9a7','#ffb830','#ff4d6a','#00c875'];
   const byDeptPerson={};
   filtered.forEach(r=>{
